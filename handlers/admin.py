@@ -1,15 +1,20 @@
 
 from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import (
-    ContextTypes, ConversationHandler,
-    CallbackQueryHandler, MessageHandler, filters
+    ContextTypes,
+    ConversationHandler,
+    CallbackQueryHandler,
+    MessageHandler,
+    CommandHandler,
+    filters,
 )
 
 from config import ADMIN_ID
 from database import fetchall, fetchone, execute
 from keyboards.admin import admin_menu, product_actions, order_actions
 
-CATEGORY, TITLE, DESCRIPTION, PRICE = range(4)
+
+CATEGORY, TITLE, DESCRIPTION, PHOTO, PRICE = range(5)
 
 
 def is_admin(user_id):
@@ -19,14 +24,16 @@ def is_admin(user_id):
 async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_admin(update.effective_user.id):
         return
+
     await update.message.reply_text(
-        "🔐 Панель администратора ACCOUNT MARKET",
+        "🔐 Панель администратора ACCNEX",
         reply_markup=admin_menu()
     )
 
 
 async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
+
     if not is_admin(q.from_user.id):
         await q.answer("Нет доступа", show_alert=True)
         return ConversationHandler.END
@@ -38,6 +45,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         categories = await fetchall(
             "SELECT id,name FROM categories WHERE active=1 ORDER BY id"
         )
+
         if not categories:
             await q.message.reply_text("Нет доступных категорий.")
             return ConversationHandler.END
@@ -46,6 +54,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             [InlineKeyboardButton(c["name"], callback_data=f"newcat:{c['id']}")]
             for c in categories
         ]
+
         await q.message.reply_text(
             "Выбери категорию нового товара:",
             reply_markup=InlineKeyboardMarkup(keyboard)
@@ -63,6 +72,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             FROM products p JOIN categories c ON c.id=p.category_id
             ORDER BY p.id DESC LIMIT 30"""
         )
+
         if not products:
             await q.message.reply_text("Товаров пока нет.")
         else:
@@ -72,15 +82,18 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     f"ID: {p['id']}\n"
                     f"Категория: {p['category_name']}\n"
                     f"Цена: {p['price']} ₽\n"
+                    f"Фото: {'Есть' if p['photo_file_id'] else 'Нет'}\n"
                     f"Статус: {'В продаже' if p['available'] else 'Снят с продажи'}",
                     reply_markup=product_actions(p["id"], p["available"])
                 )
+
         return ConversationHandler.END
 
     if data == "adm:orders":
         orders = await fetchall(
             "SELECT * FROM orders ORDER BY id DESC LIMIT 30"
         )
+
         if not orders:
             await q.message.reply_text("Заявок пока нет.")
         else:
@@ -93,11 +106,14 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     f"Статус: {o['status']}",
                     reply_markup=order_actions(o["id"])
                 )
+
         return ConversationHandler.END
 
     if data == "adm:search":
         context.user_data["admin_mode"] = "search"
-        await q.message.reply_text("Введи номер заявки или Telegram ID покупателя:")
+        await q.message.reply_text(
+            "Введи номер заявки или Telegram ID покупателя:"
+        )
         return ConversationHandler.END
 
     if data == "adm:stats":
@@ -107,6 +123,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         paid = await fetchone(
             "SELECT COUNT(*) AS n FROM orders WHERE status IN ('paid','completed')"
         )
+
         await q.message.reply_text(
             "📊 Статистика магазина\n\n"
             f"Пользователей: {users['n']}\n"
@@ -127,6 +144,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         product = await fetchone(
             "SELECT available FROM products WHERE id=?", (pid,)
         )
+
         if product:
             new_value = 0 if product["available"] else 1
             await execute(
@@ -134,6 +152,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 (new_value, pid)
             )
             await q.message.reply_text("Статус товара изменён.")
+
         return ConversationHandler.END
 
     if data.startswith("delete:"):
@@ -161,11 +180,13 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         order = await fetchone(
             "SELECT user_id FROM orders WHERE id=?", (int(oid),)
         )
+
         if order:
             await execute(
                 "UPDATE orders SET status=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
                 (status, int(oid))
             )
+
             try:
                 await context.bot.send_message(
                     chat_id=order["user_id"],
@@ -173,18 +194,24 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 )
             except Exception:
                 pass
+
             await q.message.reply_text(f"Статус заявки #{oid} изменён.")
+
         return ConversationHandler.END
 
     if data.startswith("ordmsg:"):
         oid = int(data.split(":")[1])
         order = await fetchone("SELECT * FROM orders WHERE id=?", (oid,))
+
         if not order:
             await q.message.reply_text("Заявка не найдена.")
             return ConversationHandler.END
+
         context.user_data["admin_mode"] = "order_message"
         context.user_data["edit_order_id"] = oid
-        await q.message.reply_text("Введи сообщение или инструкции для покупателя:")
+        await q.message.reply_text(
+            "Введи сообщение или инструкции для покупателя:"
+        )
         return ConversationHandler.END
 
     return ConversationHandler.END
@@ -198,50 +225,104 @@ async def add_title(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def add_description(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["new_product_description"] = update.message.text.strip()
-    await update.message.reply_text("Напиши цену товара числом, например: 500")
+
+    await update.message.reply_text(
+        "📸 Теперь отправь фотографию товара.\n\n"
+        "Если фотографии нет, напиши /skip"
+    )
+    return PHOTO
+
+
+async def add_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.message.photo:
+        await update.message.reply_text(
+            "Отправь именно фотографию или напиши /skip."
+        )
+        return PHOTO
+
+    context.user_data["new_product_photo"] = update.message.photo[-1].file_id
+
+    await update.message.reply_text(
+        "✅ Фото получено!\nТеперь напиши цену товара числом, например: 500"
+    )
+    return PRICE
+
+
+async def skip_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data["new_product_photo"] = None
+
+    await update.message.reply_text(
+        "Фото пропущено.\nТеперь напиши цену товара числом, например: 500"
+    )
     return PRICE
 
 
 async def add_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         price = float(update.message.text.replace(",", "."))
+
         if price < 0:
             raise ValueError
+
     except ValueError:
-        await update.message.reply_text("Укажи корректную цену числом.")
+        await update.message.reply_text(
+            "Укажи корректную цену числом."
+        )
         return PRICE
 
     await execute(
         """INSERT INTO products
-        (category_id, title, description, price)
-        VALUES (?, ?, ?, ?)""",
+        (category_id, title, photo_file_id, description, price)
+        VALUES (?, ?, ?, ?, ?)""",
         (
             context.user_data["new_product_category"],
             context.user_data["new_product_title"],
+            context.user_data.get("new_product_photo"),
             context.user_data["new_product_description"],
             price
         )
     )
+
     for key in (
-        "new_product_category", "new_product_title",
-        "new_product_description"
+        "new_product_category",
+        "new_product_title",
+        "new_product_description",
+        "new_product_photo"
     ):
         context.user_data.pop(key, None)
 
-    await update.message.reply_text("✅ Товар успешно добавлен!")
+    await update.message.reply_text(
+        "✅ Товар успешно добавлен в ACCNEX!"
+    )
+
     return ConversationHandler.END
 
 
 async def cancel_admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    for key in (
+        "new_product_category",
+        "new_product_title",
+        "new_product_description",
+        "new_product_photo"
+    ):
+        context.user_data.pop(key, None)
+
     await update.message.reply_text("Добавление товара отменено.")
     return ConversationHandler.END
 
 
-async def search_or_admin_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def search_or_admin_text(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
     if not is_admin(update.effective_user.id):
         return
 
+    if not update.message or not update.message.text:
+        return
+
     mode = context.user_data.get("admin_mode")
+
     if not mode:
         return
 
@@ -249,6 +330,7 @@ async def search_or_admin_text(update: Update, context: ContextTypes.DEFAULT_TYP
 
     if mode == "search":
         context.user_data.pop("admin_mode", None)
+
         if value.isdigit():
             result = await fetchall(
                 """SELECT * FROM orders
@@ -257,6 +339,7 @@ async def search_or_admin_text(update: Update, context: ContextTypes.DEFAULT_TYP
             )
         else:
             result = []
+
         if not result:
             await update.message.reply_text("Ничего не найдено.")
         else:
@@ -278,10 +361,12 @@ async def search_or_admin_text(update: Update, context: ContextTypes.DEFAULT_TYP
         except ValueError:
             await update.message.reply_text("Введи корректную цену.")
             return
+
         await execute(
             "UPDATE products SET price=? WHERE id=?",
             (price, context.user_data["edit_product_id"])
         )
+
         context.user_data.pop("admin_mode", None)
         await update.message.reply_text("✅ Цена изменена.")
         return
@@ -291,6 +376,7 @@ async def search_or_admin_text(update: Update, context: ContextTypes.DEFAULT_TYP
             "UPDATE products SET title=? WHERE id=?",
             (value, context.user_data["edit_product_id"])
         )
+
         context.user_data.pop("admin_mode", None)
         await update.message.reply_text("✅ Название изменено.")
         return
@@ -300,14 +386,18 @@ async def search_or_admin_text(update: Update, context: ContextTypes.DEFAULT_TYP
         order = await fetchone(
             "SELECT user_id FROM orders WHERE id=?", (oid,)
         )
+
         context.user_data.pop("admin_mode", None)
         context.user_data.pop("edit_order_id", None)
+
         if order:
             await context.bot.send_message(
                 chat_id=order["user_id"],
                 text=value
             )
-            await update.message.reply_text("✅ Сообщение отправлено покупателю.")
+            await update.message.reply_text(
+                "✅ Сообщение отправлено покупателю."
+            )
         else:
             await update.message.reply_text("Заявка не найдена.")
 
@@ -325,13 +415,26 @@ def conversation_handler():
                 CallbackQueryHandler(admin_callback, pattern=r"^newcat:")
             ],
             TITLE: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, add_title)
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    add_title
+                )
             ],
             DESCRIPTION: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, add_description)
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    add_description
+                )
+            ],
+            PHOTO: [
+                MessageHandler(filters.PHOTO, add_photo),
+                CommandHandler("skip", skip_photo)
             ],
             PRICE: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, add_price)
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    add_price
+                )
             ],
         },
         fallbacks=[
@@ -339,6 +442,3 @@ def conversation_handler():
         ],
         allow_reentry=True,
     )
-
-
-from telegram.ext import CommandHandler
